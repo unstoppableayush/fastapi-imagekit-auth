@@ -9,7 +9,7 @@ import shutil
 import os
 import uuid
 import tempfile
-from app.users import auth_backend, fastapi_users, current_user, current_active_user
+from app.users import auth_backend, fastapi_users, current_user, current_active_user, User
 
 @asynccontextmanager
 async def lifespane(app: FastAPI):
@@ -23,7 +23,6 @@ app = FastAPI(lifespan=lifespane)
 # include the authentication router provided by fastapi_users 
 # and set the prefix to /auth/jwt 
 # and the tags to ["auth"]  for better documentation in the OpenAPI schema
-
 app.include_router(
     fastapi_users.get_auth_router(auth_backend),
     prefix="/auth/jwt",
@@ -51,7 +50,8 @@ app.include_router(
     tags=["auth"]
 )
 
-# include the user router provided by fastapi_users and set the prefix to /users and the tags to ["users"] for better documentation in the OpenAPI schema
+# include the user router provided by fastapi_users and set the prefix to /users 
+# and the tags to ["users"] for better documentation in the OpenAPI schema
 app.include_router(
     fastapi_users.get_users_router(UserRead, UserUpdate),
     prefix="/users",
@@ -62,7 +62,8 @@ app.include_router(
 @app.post("/upload")
 async def upload_file(
     file : UploadFile = File(...), # File(..) means that the file parameter is required and it should be of type UploadFile
-    caption: str = Form(...), # Form(...) means that the caption parameter is required and it should be of type str 
+    caption: str = Form(...), # Form(...) means that the caption parameter is required and it should be of type str
+    user: User = Depends(current_active_user), # To protect this endpoint and allow only authenticated users to access it, we can use the Depends function from FastAPI and pass the current_active_user dependency which will return the currently authenticated user if the user is active, otherwise it will raise an HTTPException with status code 401
     session : AsyncSession = Depends(get_async_session) # Depends(get_async_session) means that the session parameter is required and it should be of type AsyncSession and it will be provided by the get_async_session function
 ):
     try:
@@ -78,6 +79,7 @@ async def upload_file(
         print(str(upload_result))
 
         post = Post(
+            user_id = user.id,
             caption=caption,
             url=upload_result.url,
             file_type=file.content_type,
@@ -96,26 +98,31 @@ async def upload_file(
 
 @app.get("/posts")
 async def get_feed(
-    session : AsyncSession = Depends(get_async_session) # Depends(get_async_session) means that the session parameter is required and it should be of type AsyncSession and it will be provided by the get_async_session function
+    session : AsyncSession = Depends(get_async_session), # Depends(get_async_session) means that the session parameter is required and it should be of type AsyncSession and it will be provided by the get_async_session function
+    user : User = Depends(current_active_user) 
 ):
     result = await session.execute(select(Post).order_by(Post.created_at.desc())) # execute the select statement to get all the posts from the database and order them by created_at in descending order
-    posts = [row[0] for row in result.all()] #
+    # posts = [row[0] for row in result.all()] #
+    posts = result.scalars().all() # get the list of posts from the result
 
     posts_data = []
     for post in posts:
         posts_data.append({
             "id": post.id,
+            "user_id": str(post.user_id),
             "caption": post.caption,
             "url": post.url,
             "file_type": post.file_type,
             "file_name": post.file_name,
-            "created_at": post.created_at.isoformat()
+            "created_at": post.created_at.isoformat(),
+            "is_owner": post.user_id == user.id,
+            "email": post.user.email
         })
     
     return {"posts": posts_data}
 
 @app.delete("/posts/{post_id}")
-async def delete_post(post_id:str, session: AsyncSession = Depends(get_async_session)):
+async def delete_post(post_id:str, session: AsyncSession = Depends(get_async_session), user: User = Depends(current_active_user)):
     try:
 
         post_uuid = uuid.UUID(post_id) # convert the post_id from string to UUID
@@ -125,6 +132,9 @@ async def delete_post(post_id:str, session: AsyncSession = Depends(get_async_ses
 
         if not post: # if the post is not found, raise a 404 error
             raise HTTPException(status_code=404, detail="Post not found")
+        
+        if post.user_id != user.id: # if the user is not the owner of the post, raise a 403 error
+            raise HTTPException(status_code=403, detail="You are not authorized to delete this post")
         
         await session.delete(post) # delete the post from the database
         await session.commit() # commit the session to save the changes to the database

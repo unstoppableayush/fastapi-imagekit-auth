@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, relationship
 from datetime import datetime
-from fastapi_users.db import SQLAlchemyUserDatabase, SQlAlchemyBaseUserTableUUID
+from fastapi_users.db import SQLAlchemyUserDatabase, SQLAlchemyBaseUserTableUUID
 from fastapi import Depends
 
 DATABASE_URL = "sqlite+aiosqlite:///./test.db"
@@ -14,9 +14,8 @@ DATABASE_URL = "sqlite+aiosqlite:///./test.db"
 class Base(DeclarativeBase):
     pass
 
-class User(Base, SQlAlchemyBaseUserTableUUID):
+class User(Base, SQLAlchemyBaseUserTableUUID):
     posts = relationship("Post", back_populates="user")
-    __tablename__ = "users"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
 class Post(Base):
